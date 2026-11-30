@@ -2,7 +2,7 @@
 import { loadHome, refreshState, lightHex, sceneColors, hexToXy, mirekToHex } from './hue.js';
 import { makeIcon, iconPng } from './icon.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const skipGc = () => { try { return localStorage.getItem('skipgc') === 't'; } catch (_){ return false; } };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -436,10 +436,13 @@ function themeDialog(){
     applyTheme();
     b.parentElement.querySelectorAll('button, label').forEach(x => x.classList.toggle('on', x === b));
   };
-  $('#mainPick').oninput = e => {
-    store.set('main', e.target.value); store.set('palette', 'custom'); applyTheme();
-    e.target.closest('.swatches').querySelectorAll('button, label').forEach(x => x.classList.toggle('on', x === e.target.parentElement));
+  // A tap on Custom… switches back to the saved color right away (the picker only reports a change when the color changes).
+  const useMain = v => {
+    store.set('main', v); store.set('palette', 'custom'); applyTheme();
+    $('#mainPick').closest('.swatches').querySelectorAll('button, label').forEach(x => x.classList.toggle('on', x === $('#mainPick').parentElement));
   };
+  $('#mainPick').onclick = () => { if (store.get('main') && store.get('palette') !== 'custom') useMain(store.get('main')); };
+  $('#mainPick').oninput = e => useMain(e.target.value);
 }
 { let timer = 0, held = false;
   const bt = $('#bTheme');
