@@ -2,7 +2,7 @@
 import { loadHome, refreshState, lightHex, sceneColors, hexToXy, mirekToHex } from './hue.js';
 import { makeIcon, iconPng } from './icon.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const skipGc = () => { try { return localStorage.getItem('skipgc') === 't'; } catch (_){ return false; } };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -379,10 +379,43 @@ async function shortcutDialog(t){
 const SUN = 'M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z';
 const MOON = 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z';
 const PALETTES = [['Plain', '', '#8a8d93'], ['Red', 'red', '#a4463f'], ['Blue', 'blue', '#3d6a9e'], ['Green', 'green', '#4a7a51'], ['Yellow', 'yellow', '#93700f']];
+const CUSTOM_BASE = [   // [base color, how much of the main color] for light, then dark
+  { bg: ['#fbfbfa', .05], panel: ['#f3f2ef', .10], card: ['#ffffff', .04], text: ['#1f2328', .10], muted: ['#6b6f76', .22], border: ['#e2e0db', .20], hover: ['#e7e5df', .15], track: ['#dedcd6', .20] },
+  { bg: ['#17181b', .10], panel: ['#1f2024', .13], card: ['#232428', .15], text: ['#e6e6e3', .06], muted: ['#9a9ca3', .22], border: ['#34363b', .24], hover: ['#2e3035', .18], track: ['#3a3c42', .26] }];
+/* Custom main color: the whole theme made from one color. Worked out here (OKLab, so tints stay clean) into plain #hex
+   values, so every edition shows it the same (Linux's WebKit doesn't know the newer CSS color functions). */
+const okLab = hex => {
+  const n = parseInt(hex.slice(1), 16), lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const r = lin(n >> 16 & 255), g = lin(n >> 8 & 255), b = lin(n & 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+};
+const labHex = ([L, A, B]) => {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3, m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3, s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3;
+  const g = v => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)));
+  return '#' + [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s].map(v => g(v).toString(16).padStart(2, '0')).join('');
+};
+const okTint = (main, base, t) => { const a = okLab(main), b = okLab(base); return labHex(b.map((v, i) => v + (a[i] - v) * t)); };
+const okLight = (main, lo, hi) => { const [L, A, B] = okLab(main); return labHex([Math.min(hi, Math.max(lo, L)), A, B]); };
+function customVars(main, dark){
+  const out = {};
+  for (const [k, [base, t]] of Object.entries(CUSTOM_BASE[dark ? 1 : 0])) out['--' + k] = okTint(main, base, t);
+  out['--accent'] = dark ? okLight(main, 0.70, 0.85) : okLight(main, 0.40, 0.55);
+  return out;
+}
+let customSet = [];
+function paintCustom(main, dark, keepAccent){
+  const st = document.documentElement.style;
+  for (const k of customSet) if (!(keepAccent && k === '--accent')) st.removeProperty(k);
+  customSet = [];
+  if (!main) return;
+  for (const [k, v] of Object.entries(customVars(main, dark))) { if (keepAccent && k === '--accent') continue; st.setProperty(k, v); customSet.push(k); }
+}
 function applyTheme(){
   const t = store.get('theme') || '', p = store.get('palette') || '', d = document.documentElement;
   t ? d.dataset.theme = t : delete d.dataset.theme;
   p ? d.dataset.palette = p : delete d.dataset.palette;
+  paintCustom(p === 'custom' && store.get('main'), t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches), false);
   // The button shows what a tap switches to: a sun while dark, a moon while light.
   const dark = getComputedStyle(d).colorScheme.includes('dark'), ic = document.querySelector('#bTheme path');
   if (ic) ic.setAttribute('d', dark ? SUN : MOON);
@@ -392,15 +425,20 @@ function applyTheme(){
 applyTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 function themeDialog(){
-  const pal = store.get('palette') || '', mode = store.get('theme') || '';
+  const pal = store.get('palette') || '', mode = store.get('theme') || '', main = store.get('main') || '';
   const sw = (k, v, n, c, on) => `<button class="${on ? 'on' : ''}" data-${k}="${v}" style="--c:${c}"><span></span>${n}</button>`;
-  dialog('Theme', `<div class="sub">Color</div><div class="swatches">${PALETTES.map(([n, v, c]) => sw('palette', v, n, c, v === pal)).join('')}</div>
+  dialog('Theme', `<div class="sub">Color</div><div class="swatches">${PALETTES.map(([n, v, c]) => sw('palette', v, n, c, v === pal)).join('')}
+    <label class="custom${pal === 'custom' ? ' on' : ''}" title="Make the whole theme from one color"><input type="color" id="mainPick" value="${main || '#3b6fd8'}">Custom…</label></div>
     <div class="sub">Light or dark</div><div class="swatches">${[['Light', 'light', '#f3f2ef'], ['Dark', 'dark', '#25262a'], ['Like the system', '', 'linear-gradient(90deg,#f3f2ef 50%,#25262a 50%)']].map(([n, v, c]) => sw('mode', v, n, c, v === mode)).join('')}</div>`);
   $('#dlgBody').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.palette != null) store.set('palette', b.dataset.palette); else store.set('theme', b.dataset.mode);
     applyTheme();
-    b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    b.parentElement.querySelectorAll('button, label').forEach(x => x.classList.toggle('on', x === b));
+  };
+  $('#mainPick').oninput = e => {
+    store.set('main', e.target.value); store.set('palette', 'custom'); applyTheme();
+    e.target.closest('.swatches').querySelectorAll('button, label').forEach(x => x.classList.toggle('on', x === e.target.parentElement));
   };
 }
 { let timer = 0, held = false;
